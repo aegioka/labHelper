@@ -53,20 +53,20 @@ Install the dependencies.
 RHEL and Fedora:
 
 ```bash
-sudo dnf install tmux /usr/bin/script
+sudo dnf install git tmux /usr/bin/script
 ```
 
 Ubuntu:
 
 ```bash
-sudo apt install tmux bsdutils
+sudo apt install git tmux bsdutils
 ```
 
-Clone this repository and copy the script into place, replacing `<your-username>` and `<repo-name>`:
+Clone this repository and copy the script into place:
 
 ```bash
-git clone https://github.com/<your-username>/<repo-name>.git
-cd <repo-name>
+git clone https://github.com/aegioka/labHelper.git
+cd labHelper
 mkdir -p ~/.bashrc.d
 cp lab.sh ~/.bashrc.d/
 ```
