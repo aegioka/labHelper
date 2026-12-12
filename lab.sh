@@ -105,6 +105,7 @@ lab() {
             for f in "$_lab_state"/*.raw; do
                 [[ -e $f ]] || continue
                 found=1
+                pgrep -f -- "script -q -f $f" >/dev/null && { echo "lab: skipping a recording still in progress"; continue; }
                 _lab_finish "$f"
             done
             [[ -n $found ]] || echo "lab: nothing to recover"
