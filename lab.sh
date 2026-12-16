@@ -9,7 +9,7 @@
 #   lab recover    write up recordings cut off by a reboot or closed window
 #
 # While recording, vim also logs ':' commands and searches, vim and nano log
-# file changes, and less logs searches.
+# file changes, and less and man log searches.
 
 _lab_state="${XDG_STATE_HOME:-$HOME/.local/state}/lab"
 
@@ -326,18 +326,23 @@ VIM
     exit "$status"
 )
 
-_lab_less() (
-    [[ -n $LAB_ACTIVE && -t 2 ]] || exec less "$@"
-    tmp=$(mktemp) || exec less "$@"
+# Run a program that opens less (less itself, or man), then log the searches
+# typed inside it. less saves them to a history file that is read afterwards.
+_lab_pager() (
+    prog=$1
+    shift
+    [[ -n $LAB_ACTIVE && -t 2 ]] || exec "$prog" "$@"
+    tmp=$(mktemp) || exec "$prog" "$@"
     trap 'command rm -f -- "$tmp"' EXIT
-    LESSHISTFILE=$tmp command less "$@"
+    LESSHISTFILE=$tmp command "$prog" "$@"
     status=$?
-    awk '/^\./ { s = ($0 == ".search"); next }
-         s && /^"/ { print "[lab] less search: " substr($0, 2) }' "$tmp" >&2
+    awk -v p="$prog" '/^\./ { s = ($0 == ".search"); next }
+         s && /^"/ { print "[lab] " p " search: " substr($0, 2) }' "$tmp" >&2
     exit "$status"
 )
 
 function vim  { _lab_edit vim "$@"; }
 function nano { _lab_edit nano "$@"; }
-function less { _lab_less "$@"; }
+function less { _lab_pager less "$@"; }
+function man  { _lab_pager man "$@"; }
 fi
