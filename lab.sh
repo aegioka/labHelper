@@ -17,8 +17,11 @@ _lab_state="${XDG_STATE_HOME:-$HOME/.local/state}/lab"
 # terminals ignore. It is used to merge linked windows in time order.
 if [[ -n $LAB_ACTIVE && -z $_lab_hooked ]]; then
     _lab_hooked=1
-    PROMPT_COMMAND+=('printf "\e]7777;P\a"')
-    PS0+='\e]7777;C ${EPOCHREALTIME}\a'
+    # Real escape and bell characters are stored in the variables, so nothing
+    # depends on how a given bash decodes backslash sequences in prompts.
+    _lab_mark_p() { printf '\033]7777;P\007'; }
+    PROMPT_COMMAND+=(_lab_mark_p)
+    PS0+=$'\033]7777;C ${EPOCHREALTIME}\007'
 fi
 
 # Replay the raw bytes into an invisible tmux terminal and print what that
@@ -33,9 +36,16 @@ _lab_text() (
     # erase scrollback, so earlier work is kept.
     edits=(-e '1{/^Script started on /d}' -e '/^Script done on /d'
            -e 's/\x1b\[3J//g' -e 's/\x1bc//g')
-    [[ $marks == 1 ]] && edits+=(
-        -e 's/\x1b\]7777;P\x07/\r\n@@LABP@@\r\n/g'
-        -e 's/\x1b\]7777;C \([0-9.,]*\)\x07/@@LABC \1@@\r\n/g')
+    # The second pattern covers a marker whose escape character was lost and
+    # which therefore printed as plain text.
+    if [[ $marks == 1 ]]; then
+        edits+=(
+            -e 's/\x1b\]7777;P\x07/\r\n@@LABP@@\r\n/g'
+            -e 's/\x1b\]7777;C \([0-9.,]*\)\x07/@@LABC \1@@\r\n/g'
+            -e 's/e\]7777;C \([0-9][0-9.,]*\)\x07\{0,1\}/@@LABC \1@@\r\n/g')
+    else
+        edits+=(-e 's/e\]7777;C [0-9][0-9.,]*\x07\{0,1\}//g')
+    fi
     LC_ALL=C sed "${edits[@]}" "$raw" > "$tmp/in"
 
     # Leave a full-screen program only if one is still open (doing it
@@ -73,17 +83,27 @@ _lab_single() {
 # "start-time <tab> window <tab> line number <tab> text".
 _lab_blocks() {
     awk -v win="$1" '
-        function flush(   i, first) {
+        BEGIN { last = 0 }
+        function flush(   i, first, t) {
             while (n > 0 && line[n] == "") n--
             for (first = 1; first <= n && line[first] == ""; first++) ;
-            if (ts != "" && first <= n && line[first] !~ /[$#] lab out( -f)?$/)
+            # Skip empty blocks and a lone prompt. A block with no start time
+            # (markers lost) keeps the window'"'"'s previous time so it is not dropped.
+            if (first <= n && line[first] !~ /[$#] lab out( -f)?$/ &&
+                !(ts == "" && n == first && line[first] ~ /[$#]$/)) {
+                t = (ts != "" ? ts : last)
                 for (i = first; i <= n; i++)
-                    printf "%s\t%d\t%d\t%s%s\n", ts, win, ++seq,
+                    printf "%s\t%d\t%d\t%s%s\n", t, win, ++seq,
                            (i == first ? "[tm" win "] " : ""), line[i]
+            }
             n = 0; ts = ""
         }
         /^@@LABP@@$/ { flush(); next }
-        /^@@LABC [0-9.,]+@@$/ { ts = $2; sub(/@@$/, "", ts); next }
+        /^@@LABC [0-9.,]+@@$/ {
+            ts = $2; sub(/@@$/, "", ts)
+            gsub(/,/, ".", ts)          # some locales write a decimal comma
+            last = ts; next
+        }
         { line[++n] = $0 }
         END { flush() }'
 }
@@ -125,9 +145,22 @@ _lab_close() {
             _lab_text "$raw" "$cols" "$rows" 1 > "$dir/text" &&
                 _lab_blocks "$n" < "$dir/text" >> "$dir/all" || status=1
         done
-        sort -t $'\t' -k1,1n -k2,2n -k3,3n "$dir/all" | cut -f4- > "$dir/clean"
+        if [[ -s $dir/all ]]; then
+            sort -t $'\t' -k1,1n -k2,2n -k3,3n "$dir/all" | cut -f4- > "$dir/clean"
+        else
+            # No time markers were found (something altered the shell's
+            # prompt variables). Fall back to one section per window.
+            : > "$dir/clean"
+            for raw in "${raws[@]}"; do
+                n=${raw##*/} n=${n%.raw}
+                read -r cols rows < "${raw%.raw}.size"
+                echo "[tm$n] (no time markers; shown in window order)" >> "$dir/clean"
+                _lab_text "$raw" "$cols" "$rows" 0 | _lab_single >> "$dir/clean"
+            done
+        fi
     fi
 
+    [[ -s $dir/clean ]] || status=1   # never save an empty log
     if ((status == 0)); then
         { [[ -s $out ]] && echo
           printf '===== Lab session: %s =====\n' "$(date -r "$dir/out" '+%F %H:%M')"
